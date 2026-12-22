@@ -14,11 +14,19 @@ const (
 	dbusPath = "/org/cacophony/i2c"
 
 	DefaultTimeout = 3000
+
+	// busyTimeoutErrorName is what tc2-hat-i2c replies with when it can't get the I2C lock.
+	busyTimeoutErrorName = "org.cacophony.i2c.BusyTimeout"
 )
 
 // ErrServiceUnavailable is returned by Tx when the tc2-hat-i2c D-Bus service never
 // appeared, which says nothing about the device being asked for.
 var ErrServiceUnavailable = errors.New("dbus service not available within the timeout period")
+
+// ErrBusy is returned by Tx when tc2-hat-i2c couldn't get the I2C lock (GPIO13) before the
+// request's timeout, because the RP2040 was holding it. The device being asked for was never
+// contacted, so it says nothing about that device, and reprogramming it won't release the lock.
+var ErrBusy = errors.New("I2C bus busy")
 
 type TxResponse struct {
 	Response []byte
@@ -90,7 +98,10 @@ func realTx(address byte, write []byte, readLen, timeout int) ([]byte, error) {
 			}
 			time.Sleep(500 * time.Millisecond) // Wait 500ms before retrying
 		} else {
-			// The error is not due to the service being unavailable
+			// The error is not due to the service being unavailable.
+			if dbusErr, ok := call.Err.(dbus.Error); ok && dbusErr.Name == busyTimeoutErrorName {
+				return nil, fmt.Errorf("%w: %v", ErrBusy, call.Err)
+			}
 			return nil, call.Err
 		}
 	}

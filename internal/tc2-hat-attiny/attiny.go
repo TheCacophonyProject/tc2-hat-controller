@@ -314,12 +314,15 @@ func updateATtinyFirmware() error {
 // i2cServiceWait is how long connectToATtinyWithRetries waits for the tc2-hat-i2c service.
 var i2cServiceWait = 5 * time.Minute
 
+// i2cBusyWait is how long connectToATtinyWithRetries waits for the I2C lock to be free.
+var i2cBusyWait = 2 * time.Minute
+
 // connectToATtinyWithRetries tries to connect to an ATtiny device a certain number
 // of times. If it fails to connect it logs an error message, attempts to update the
 // ATtiny firmware, and will then repeat the process (retries) times.
 func connectToATtinyWithRetries(retries int) (*attiny, error) {
 	attempt := 0
-	var unavailableSince time.Time
+	var unavailableSince, busySince time.Time
 	for {
 		attiny, err := connectToATtiny()
 		if err == nil {
@@ -342,6 +345,22 @@ func connectToATtinyWithRetries(retries int) (*attiny, error) {
 			continue
 		}
 		unavailableSince = time.Time{}
+		if errors.Is(err, i2crequest.ErrBusy) {
+			// The RP2040 is holding the I2C lock, so the ATtiny was never reached, and that says
+			// nothing about its firmware. Reprogramming it can't release the lock (and stops
+			// tc2-agent, which is what recovers an RP2040 that is holding it), so wait for the
+			// lock instead; systemd restarts us if it's never released.
+			if busySince.IsZero() {
+				busySince = time.Now()
+			}
+			if time.Since(busySince) > i2cBusyWait {
+				return nil, err
+			}
+			log.Printf("The I2C bus is busy, not reprogramming the ATtiny: %v", err)
+			time.Sleep(time.Second)
+			continue
+		}
+		busySince = time.Time{}
 		if attempt < retries {
 			log.Printf("Failed to initialize attiny: %v, trying %d more times.\n", err, retries-attempt)
 		} else {
