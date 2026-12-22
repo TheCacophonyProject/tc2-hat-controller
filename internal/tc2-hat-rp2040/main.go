@@ -104,6 +104,15 @@ func Run(inputArgs []string, ver string) error {
 		return fmt.Errorf("must specify either --elf or --erase-flash, not both")
 	}
 
+	// Only one programmer at a time, held until the pins are released (see lock.go).
+	if args.ELF != "" || args.EraseFlash {
+		release, err := lockProgramming(programmingLockPath)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+
 	// Check if openocd is installed and ELF file exists
 	if args.ELF != "" || args.EraseFlash {
 		if args.ELF != "" {
